@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'), E=require('./engine.js');const start='2026-12-17';const tests=[];function test(name,fn){fn();tests.push(name);console.log('PASS '+name);}const T=(id,minutes,due,deps=[],done=0,priority=2)=>({id,title:id,subject:'Test',minutes,due,priority,deps,done});const options={start,days:7,today:30,capacity:60};
+test('Fictional sample totals and all work scheduled',()=>{const p=E.plan(E.sample(start),options);assert.equal(p.total,250);assert.equal(p.scheduled,250);assert.equal(p.remaining,0);assert.equal(p.risks.length,0);});
+test('Prerequisite urgency beats a later own due date',()=>{const p=E.plan(E.sample(start),options);assert.equal(p.rows[0].blocks[0].id,'math1');});
+test('Daily capacity and block limit never exceeded',()=>{const p=E.plan(E.sample(start),options);for(const r of p.rows){assert.ok(r.used<=r.capacity);assert.ok(r.blocks.every(b=>b.minutes<=25&&b.minutes>0));assert.equal(r.used,r.blocks.reduce((s,b)=>s+b.minutes,0));}});
+test('Dependent work only starts after prerequisites finish',()=>{const tasks=E.sample(start),p=E.plan(tasks,options);const remaining=new Map(tasks.map(t=>[t.id,t.minutes-t.done]));for(const b of p.rows.flatMap(r=>r.blocks)){assert.ok(tasks.find(t=>t.id===b.id).deps.every(d=>remaining.get(d)===0));remaining.set(b.id,remaining.get(b.id)-b.minutes);}});
+test('Zero capacity keeps work unscheduled without hanging',()=>{const p=E.plan(E.sample(start),{...options,today:0,capacity:0});assert.equal(p.scheduled,0);assert.equal(p.remaining,250);assert.equal(p.risks.length,7);});
+test('Single-day override honored',()=>{const p=E.plan(E.sample(start),{...options,overrides:{[start]:0,[E.addDays(start,1)]:90}});assert.equal(p.rows[0].used,0);assert.equal(p.rows[1].used,90);});
+test('Completed task excluded and partial work preserved',()=>{const tasks=[T('a',30,start,[],30),T('b',40,start,['a'],15)];const p=E.plan(tasks,options);assert.equal(p.total,25);assert.equal(p.rows[0].blocks[0].id,'b');assert.equal(p.rows[0].blocks[0].minutes,25);});
+test('Dependency cycles rejected',()=>assert.throws(()=>E.validate([T('a',20,start,['b']),T('b',20,start,['a'])]),/loop/));
+test('Missing dependencies rejected',()=>assert.throws(()=>E.validate([T('a',20,start,['missing'])]),/no longer/));
+test('Unfinished and late work reported separately',()=>{const p=E.plan([T('a',40,start),T('b',600,start)],{...options,days:2});assert.equal(p.risks.find(r=>r.id==='a').status,'Late');assert.equal(p.risks.find(r=>r.id==='b').status,'Unscheduled');});
+test('Empty backlog safe',()=>{const p=E.plan([],options);assert.equal(p.total,0);assert.equal(p.risks.length,0);});
+test('Calendar arithmetic crosses year boundaries',()=>assert.equal(E.addDays('2026-12-31',1),'2027-01-01'));
+test('Multi-level prerequisites inherit early deadline',()=>{const p=E.plan([T('a',5,'2026-12-31'),T('b',5,'2026-12-30',['a']),T('c',5,start,['b']),T('d',5,'2026-12-18')],options);assert.deepEqual(p.rows[0].blocks.map(b=>b.id),['a','b','c','d']);});
+console.log(`${tests.length} engine tests passed`);
